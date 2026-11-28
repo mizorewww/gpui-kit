@@ -885,8 +885,8 @@ fn render_diff(
                 {
                     let state = cx.entity();
                     let sticky = props.sticky_header && props.header_visible;
-                    move |bounds, _, cx| {
-                        state.update(cx, |state, cx| {
+                    move |bounds, window, cx| {
+                        let changed = state.update(cx, |state, cx| {
                             // Runs after the list's prepaint, which drops
                             // every row height when its width changes.
                             let rehinted = state.keep_row_height_hint();
@@ -898,10 +898,19 @@ fn render_diff(
                                 let painted = state.geometry().borrow().painted_width();
                                 code_width(painted, gutter_width, lane_width, rem, mode)
                             };
-                            if state.record_paint(bounds.size, painted, sticky) || rehinted {
+                            let changed =
+                                state.record_paint(bounds.size, painted, sticky) || rehinted;
+                            if changed {
                                 cx.notify();
                             }
+                            changed
                         });
+                        // A notification while the window draws schedules no
+                        // frame, so rows laid out for the old size would stay
+                        // until something else redrew it: ask for the next one.
+                        if changed {
+                            window.request_animation_frame();
+                        }
                     }
                 },
                 |_, _, _, _| {},
