@@ -150,6 +150,21 @@ pub enum DiffChangeIndicator {
     None,
 }
 
+/// Backgrounds a [`Diff`] paints in place of the ones it derives from the
+/// theme, for an app whose design system names its own diff colors.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct DiffColors {
+    added: Option<Hsla>,
+    deleted: Option<Hsla>,
+    hunk: Option<Hsla>,
+}
+
+impl DiffColors {
+    fn hunk(&self, cx: &App) -> Hsla {
+        self.hunk.unwrap_or_else(|| cx.theme().muted.opacity(0.35))
+    }
+}
+
 /// Application-owned content attached to a source line or to a whole file.
 ///
 /// The stable ID belongs to the annotation itself, while the target uses the
@@ -236,6 +251,7 @@ pub struct Diff {
     hunk_separator: DiffHunkSeparator,
     change_indicator: DiffChangeIndicator,
     change_background: bool,
+    colors: DiffColors,
     soft_wrap: bool,
     split_ratio: f32,
     header: HeaderSlots,
@@ -274,6 +290,7 @@ impl Diff {
             hunk_separator: DiffHunkSeparator::default(),
             change_indicator: DiffChangeIndicator::default(),
             change_background: true,
+            colors: DiffColors::default(),
             soft_wrap: false,
             split_ratio: 0.5,
             header: HeaderSlots::default(),
@@ -330,6 +347,25 @@ impl Diff {
     /// Tints changed lines. Default is true. Inline changes stay emphasized.
     pub fn change_background(mut self, value: bool) -> Self {
         self.change_background = value;
+        self
+    }
+    /// The background of an added line. Default is the theme's `success`
+    /// at 12% opacity.
+    pub fn added_background(mut self, color: impl Into<Hsla>) -> Self {
+        self.colors.added = Some(color.into());
+        self
+    }
+    /// The background of a deleted line. Default is the theme's `danger`
+    /// at 12% opacity.
+    pub fn deleted_background(mut self, color: impl Into<Hsla>) -> Self {
+        self.colors.deleted = Some(color.into());
+        self
+    }
+    /// The background of the rows between lines: a hunk's header, folded
+    /// lines and a resolved conflict. Default is the theme's `muted` at 35%
+    /// opacity.
+    pub fn hunk_background(mut self, color: impl Into<Hsla>) -> Self {
+        self.colors.hunk = Some(color.into());
         self
     }
     /// Wraps long lines at the column width instead of scrolling horizontally.
@@ -667,6 +703,7 @@ fn render_diff(
         hunk_separator: props.hunk_separator,
         change_indicator: props.change_indicator,
         change_background: props.change_background,
+        colors: props.colors,
         soft_wrap,
         header: props.header,
         annotations: props.annotations.clone(),
@@ -975,6 +1012,7 @@ struct CodePresentation {
     hunk_separator: DiffHunkSeparator,
     change_indicator: DiffChangeIndicator,
     change_background: bool,
+    colors: DiffColors,
     soft_wrap: bool,
     header: HeaderSlots,
     annotations: Rc<Annotations>,
@@ -1172,7 +1210,7 @@ fn render_hunk_separator(
     let row = h_flex()
         .w_full()
         .px_3()
-        .bg(cx.theme().muted.opacity(0.35))
+        .bg(code.colors.hunk(cx))
         .text_xs()
         .text_color(cx.theme().muted_foreground);
     match code.hunk_separator {
@@ -1228,7 +1266,7 @@ fn render_fold(
         .h_6()
         .px_2()
         .gap_1()
-        .bg(cx.theme().muted.opacity(0.35))
+        .bg(code.colors.hunk(cx))
         .when(partial && pairs.start > hunk.start, |this| {
             this.child(
                 expand(("expand-down", pairs.start), FoldExpansion::Down)
@@ -1296,7 +1334,7 @@ fn render_conflict(
             _ => t!("Diff.AcceptedBoth"),
         };
         return row
-            .bg(cx.theme().muted.opacity(0.35))
+            .bg(code.colors.hunk(cx))
             .child(label.to_string())
             .child(choose(
                 "undo-resolution",
@@ -2176,7 +2214,12 @@ fn code_line(
         .text_size(code.font_size)
         .line_height(code.row_height)
         .when(changed && code.change_background, |this| {
-            this.bg(status.opacity(0.12))
+            let chosen = match (conflict_part.is_some(), side) {
+                (true, _) => None,
+                (false, DiffSide::Original) => code.colors.deleted,
+                (false, _) => code.colors.added,
+            };
+            this.bg(chosen.unwrap_or_else(|| status.opacity(0.12)))
         })
         // An overlay, so the change background shows through a translucent fill.
         .when_some(decoration, |this, background| {
